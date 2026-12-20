@@ -1,4 +1,5 @@
 import asyncio
+import hashlib
 import logging
 import os
 import re
@@ -10,6 +11,7 @@ from io import BytesIO
 import imageio_ffmpeg
 from PIL import Image
 
+from aiohttp import web
 from aiogram import Bot, Dispatcher, F
 from aiogram.filters import Command
 from aiogram.fsm.context import FSMContext
@@ -22,13 +24,17 @@ from aiogram.types import (
     InlineKeyboardButton,
     BufferedInputFile,
     InputSticker,
+    Update,
 )
-
 
 # SETTINGS
 
 TOKEN = os.getenv("BOT_TOKEN")
 PORT = int(os.getenv("PORT", "10000"))
+BASE_URL = os.getenv(
+    "WEBHOOK_BASE_URL",
+    "https://mediacraft-bot.onrender.com"
+).rstrip("/")
 
 if not TOKEN:
     raise RuntimeError("BOT_TOKEN is missing")
@@ -40,6 +46,13 @@ dp = Dispatcher()
 
 FFMPEG = imageio_ffmpeg.get_ffmpeg_exe()
 
+# WEBHOOK SECURITY
+
+WEBHOOK_SECRET = hashlib.sha256(
+    TOKEN.encode()
+).hexdigest()[:32]
+
+WEBHOOK_PATH = f"/webhook/{WEBHOOK_SECRET}"
 
 # MAIN MENU
 
@@ -52,7 +65,6 @@ menu = ReplyKeyboardMarkup(
     resize_keyboard=True
 )
 
-
 # STATES
 
 class MediaState(StatesGroup):
@@ -60,7 +72,6 @@ class MediaState(StatesGroup):
     waiting_action = State()
     waiting_title = State()
     waiting_pack_link = State()
-
 
 # KEYBOARD
 
@@ -87,7 +98,6 @@ def action_keyboard():
             ]
         ]
     )
-
 
 # DOWNLOAD FILE
 
@@ -118,7 +128,6 @@ async def download_file(message):
 
     return data.getvalue()
 
-
 # PHOTO STICKER
 
 def make_photo_sticker(data):
@@ -140,7 +149,6 @@ def make_photo_sticker(data):
     canvas.save(output, format="WEBP")
 
     return output.getvalue()
-
 
 # VIDEO STICKER
 
@@ -187,7 +195,6 @@ def make_video_sticker(data):
 
         return video_data
 
-
 # CREATE GIF
 
 def make_gif(data):
@@ -219,7 +226,6 @@ def make_gif(data):
         with open(result, "rb") as file:
             return file.read()
 
-
 # PACK LINK
 
 def get_pack_name(link):
@@ -230,19 +236,19 @@ def get_pack_name(link):
 
     return match.group(1) if match else None
 
-
 # INPUT STICKER
 
 def make_input_sticker(data, sticker_format):
+    extension = "webp" if sticker_format == "static" else "webm"
+
     return InputSticker(
         sticker=BufferedInputFile(
             data,
-            filename="sticker"
+            filename=f"sticker.{extension}"
         ),
         format=sticker_format,
         emoji_list=["🙂"]
     )
-
 
 # START
 
@@ -256,7 +262,6 @@ async def start(message: Message, state: FSMContext):
         reply_markup=menu
     )
 
-
 # INSTRUCTION
 
 @dp.message(F.text == "ℹ️ Инструкция")
@@ -268,7 +273,6 @@ async def instruction(message: Message):
         "Можно создать новый стикерпак "
         "или добавить стикер в существующий."
     )
-
 
 # GIF BUTTON
 
@@ -282,7 +286,6 @@ async def gif_start(message: Message, state: FSMContext):
         "Отправь видео для создания GIF (до 15 МБ)."
     )
 
-
 # STICKER BUTTON
 
 @dp.message(F.text == "📸 Создать стикер")
@@ -294,7 +297,6 @@ async def sticker_start(message: Message, state: FSMContext):
     await message.answer(
         "Отправь фото или видео для создания стикера (до 15 МБ)."
     )
-
 
 # PROCESS MEDIA
 
@@ -372,7 +374,6 @@ async def process_media(message: Message, state: FSMContext):
 
         await state.clear()
 
-
 # CANCEL BUTTON
 
 @dp.callback_query(F.data == "cancel")
@@ -381,7 +382,6 @@ async def cancel(callback, state: FSMContext):
 
     await callback.message.edit_text("Действие отменено.")
     await callback.answer()
-
 
 # CREATE NEW PACK
 
@@ -393,12 +393,10 @@ async def new_pack(callback, state: FSMContext):
     await state.set_state(MediaState.waiting_title)
 
     await callback.message.answer(
-        "Напиши название нового стикерпака.\n\n"
-        "Или отправь: MediaCraft Bot"
+        "Напиши название нового стикерпака."
     )
 
     await callback.answer()
-
 
 @dp.message(MediaState.waiting_title)
 async def create_pack(message: Message, state: FSMContext):
@@ -413,9 +411,6 @@ async def create_pack(message: Message, state: FSMContext):
 
     info = await state.get_data()
 
-    data = info["sticker_data"]
-    sticker_format = info["sticker_format"]
-
     try:
         me = await bot.get_me()
         suffix = uuid.uuid4().hex[:8]
@@ -425,8 +420,8 @@ async def create_pack(message: Message, state: FSMContext):
         )
 
         sticker = make_input_sticker(
-            data,
-            sticker_format
+            info["sticker_data"],
+            info["sticker_format"]
         )
 
         await message.answer("⏳ Создаю стикерпак...")
@@ -454,7 +449,6 @@ async def create_pack(message: Message, state: FSMContext):
 
     await state.clear()
 
-
 # ADD TO EXISTING PACK
 
 @dp.callback_query(
@@ -472,7 +466,6 @@ async def add_pack_start(callback, state: FSMContext):
 
     await callback.answer()
 
-
 @dp.message(MediaState.waiting_pack_link)
 async def add_to_pack(message: Message, state: FSMContext):
     pack_name = get_pack_name(message.text or "")
@@ -485,13 +478,10 @@ async def add_to_pack(message: Message, state: FSMContext):
 
     info = await state.get_data()
 
-    data = info["sticker_data"]
-    sticker_format = info["sticker_format"]
-
     try:
         sticker = make_input_sticker(
-            data,
-            sticker_format
+            info["sticker_data"],
+            info["sticker_format"]
         )
 
         await bot.add_sticker_to_set(
@@ -516,7 +506,6 @@ async def add_to_pack(message: Message, state: FSMContext):
 
     await state.clear()
 
-
 # CANCEL COMMAND
 
 @dp.message(Command("cancel"))
@@ -528,57 +517,59 @@ async def cancel_command(message: Message, state: FSMContext):
         reply_markup=menu
     )
 
+# WEBHOOK
 
-# WEB SERVER FOR RENDER
+async def health_check(request):
+    return web.Response(text="MediaCraft Bot is running")
 
-async def health_check(reader, writer):
+async def webhook_handler(request):
+    if request.headers.get("X-Telegram-Bot-Api-Secret-Token") != WEBHOOK_SECRET:
+        raise web.HTTPForbidden()
+
     try:
-        await asyncio.wait_for(
-            reader.read(1024),
-            timeout=5
+        data = await request.json()
+        update = Update.model_validate(
+            data,
+            context={"bot": bot}
         )
 
-        body = b"MediaCraft Bot is running"
+        await dp.feed_update(bot, update)
 
-        response = (
-            b"HTTP/1.1 200 OK\r\n"
-            b"Content-Type: text/plain\r\n"
-            b"Content-Length: "
-            + str(len(body)).encode()
-            + b"\r\n"
-            b"Connection: close\r\n\r\n"
-            + body
-        )
-
-        writer.write(response)
-        await writer.drain()
+        return web.Response(text="OK")
 
     except Exception:
-        pass
+        logging.exception("Webhook processing error")
+        return web.Response(status=500, text="Error")
 
-    finally:
-        writer.close()
-        await writer.wait_closed()
+async def on_startup(app):
+    webhook_url = BASE_URL + WEBHOOK_PATH
 
-
-# MAIN
-
-async def main():
-    server = await asyncio.start_server(
-        health_check,
-        "0.0.0.0",
-        PORT
+    await bot.set_webhook(
+        url=webhook_url,
+        secret_token=WEBHOOK_SECRET,
+        allowed_updates=dp.resolve_used_update_types(),
+        drop_pending_updates=False
     )
 
-    logging.info(f"Web server started on port {PORT}")
+    logging.info("MediaCraft Bot webhook started")
+    logging.info("Webhook URL: %s", webhook_url)
 
-    try:
-        await dp.start_polling(bot)
-    finally:
-        server.close()
-        await server.wait_closed()
-        await bot.session.close()
+async def on_shutdown(app):
+    await bot.session.close()
+    logging.info("MediaCraft Bot stopped")
 
+# APP
+
+app = web.Application()
+app.router.add_get("/", health_check)
+app.router.add_post(WEBHOOK_PATH, webhook_handler)
+
+app.on_startup.append(on_startup)
+app.on_shutdown.append(on_shutdown)
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    web.run_app(
+        app,
+        host="0.0.0.0",
+        port=PORT
+    )

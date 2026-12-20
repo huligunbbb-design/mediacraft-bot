@@ -16,13 +16,12 @@ from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import (
     Message,
-    ReplyKeyboardMarkup,
     KeyboardButton,
+    ReplyKeyboardMarkup,
     InlineKeyboardMarkup,
     InlineKeyboardButton,
     BufferedInputFile,
     InputSticker,
-    StickerFormat,
 )
 
 
@@ -32,7 +31,7 @@ TOKEN = os.getenv("BOT_TOKEN")
 PORT = int(os.getenv("PORT", "10000"))
 
 if not TOKEN:
-    raise RuntimeError("BOT_TOKEN is not configured")
+    raise RuntimeError("BOT_TOKEN is missing")
 
 logging.basicConfig(level=logging.INFO)
 
@@ -42,7 +41,7 @@ dp = Dispatcher()
 FFMPEG = imageio_ffmpeg.get_ffmpeg_exe()
 
 
-# MENU
+# MAIN MENU
 
 menu = ReplyKeyboardMarkup(
     keyboard=[
@@ -92,15 +91,13 @@ def action_keyboard():
 
 # DOWNLOAD FILE
 
-async def download_file(message: Message):
+async def download_file(message):
     file_id = None
 
     if message.photo:
         file_id = message.photo[-1].file_id
-
     elif message.video:
         file_id = message.video.file_id
-
     elif message.document:
         file_id = message.document.file_id
 
@@ -140,11 +137,7 @@ def make_photo_sticker(data):
     canvas.alpha_composite(image, (x, y))
 
     output = BytesIO()
-
-    canvas.save(
-        output,
-        format="WEBP"
-    )
+    canvas.save(output, format="WEBP")
 
     return output.getvalue()
 
@@ -227,7 +220,7 @@ def make_gif(data):
             return file.read()
 
 
-# STICKER PACK LINK
+# PACK LINK
 
 def get_pack_name(link):
     match = re.search(
@@ -282,7 +275,6 @@ async def instruction(message: Message):
 @dp.message(F.text == "🎬 Создать GIF")
 async def gif_start(message: Message, state: FSMContext):
     await state.clear()
-
     await state.set_state(MediaState.waiting_media)
     await state.update_data(mode="gif")
 
@@ -296,7 +288,6 @@ async def gif_start(message: Message, state: FSMContext):
 @dp.message(F.text == "📸 Создать стикер")
 async def sticker_start(message: Message, state: FSMContext):
     await state.clear()
-
     await state.set_state(MediaState.waiting_media)
     await state.update_data(mode="sticker")
 
@@ -326,10 +317,7 @@ async def process_media(message: Message, state: FSMContext):
 
             await message.answer("⏳ Создаю GIF...")
 
-            result = await asyncio.to_thread(
-                make_gif,
-                data
-            )
+            result = await asyncio.to_thread(make_gif, data)
 
             await message.answer_animation(
                 BufferedInputFile(
@@ -342,19 +330,16 @@ async def process_media(message: Message, state: FSMContext):
             return
 
         if message.photo:
-            sticker_format = StickerFormat.STATIC
-
+            sticker_format = "static"
             result = await asyncio.to_thread(
                 make_photo_sticker,
                 data
             )
 
         elif message.video or message.document:
-            sticker_format = StickerFormat.VIDEO
+            sticker_format = "video"
 
-            await message.answer(
-                "⏳ Обрабатываю видео..."
-            )
+            await message.answer("⏳ Обрабатываю видео...")
 
             result = await asyncio.to_thread(
                 make_video_sticker,
@@ -381,7 +366,7 @@ async def process_media(message: Message, state: FSMContext):
         logging.exception("Media processing error")
 
         await message.answer(
-            "Не удалось обработать файл.\n"
+            "Не удалось обработать файл. "
             "Попробуй другое фото или видео."
         )
 
@@ -394,14 +379,11 @@ async def process_media(message: Message, state: FSMContext):
 async def cancel(callback, state: FSMContext):
     await state.clear()
 
-    await callback.message.edit_text(
-        "Действие отменено."
-    )
-
+    await callback.message.edit_text("Действие отменено.")
     await callback.answer()
 
 
-# CREATE NEW PACK BUTTON
+# CREATE NEW PACK
 
 @dp.callback_query(
     MediaState.waiting_action,
@@ -417,8 +399,6 @@ async def new_pack(callback, state: FSMContext):
 
     await callback.answer()
 
-
-# CREATE PACK
 
 @dp.message(MediaState.waiting_title)
 async def create_pack(message: Message, state: FSMContext):
@@ -438,7 +418,6 @@ async def create_pack(message: Message, state: FSMContext):
 
     try:
         me = await bot.get_me()
-
         suffix = uuid.uuid4().hex[:8]
 
         pack_name = (
@@ -450,9 +429,7 @@ async def create_pack(message: Message, state: FSMContext):
             sticker_format
         )
 
-        await message.answer(
-            "⏳ Создаю стикерпак..."
-        )
+        await message.answer("⏳ Создаю стикерпак...")
 
         await bot.create_new_sticker_set(
             user_id=message.from_user.id,
@@ -471,14 +448,14 @@ async def create_pack(message: Message, state: FSMContext):
         logging.exception("Pack creation error")
 
         await message.answer(
-            "Не удалось создать стикерпак.\n"
+            "Не удалось создать стикерпак. "
             "Попробуй ещё раз."
         )
 
     await state.clear()
 
 
-# ADD TO EXISTING PACK BUTTON
+# ADD TO EXISTING PACK
 
 @dp.callback_query(
     MediaState.waiting_action,
@@ -496,16 +473,13 @@ async def add_pack_start(callback, state: FSMContext):
     await callback.answer()
 
 
-# ADD STICKER TO PACK
-
 @dp.message(MediaState.waiting_pack_link)
 async def add_to_pack(message: Message, state: FSMContext):
     pack_name = get_pack_name(message.text or "")
 
     if not pack_name:
         await message.answer(
-            "Не понял ссылку.\n"
-            "Отправь ссылку на стикерпак ещё раз."
+            "Не понял ссылку. Отправь ссылку ещё раз."
         )
         return
 
@@ -535,9 +509,9 @@ async def add_to_pack(message: Message, state: FSMContext):
         logging.exception("Add sticker error")
 
         await message.answer(
-            "Не удалось добавить стикер.\n\n"
+            "Не удалось добавить стикер.\n"
             "Проверь, что пак принадлежит тебе "
-            "и формат стикера подходит."
+            "и формат подходит."
         )
 
     await state.clear()
@@ -555,11 +529,14 @@ async def cancel_command(message: Message, state: FSMContext):
     )
 
 
-# RENDER WEB SERVER
+# WEB SERVER FOR RENDER
 
 async def health_check(reader, writer):
     try:
-        await reader.readuntil(b"\r\n\r\n")
+        await asyncio.wait_for(
+            reader.read(1024),
+            timeout=5
+        )
 
         body = b"MediaCraft Bot is running"
 
@@ -593,9 +570,7 @@ async def main():
         PORT
     )
 
-    logging.info(
-        f"Web server started on port {PORT}"
-    )
+    logging.info(f"Web server started on port {PORT}")
 
     try:
         await dp.start_polling(bot)
@@ -606,4 +581,4 @@ async def main():
 
 
 if __name__ == "__main__":
-    asyncio.run(main())app
+    asyncio.run(main())

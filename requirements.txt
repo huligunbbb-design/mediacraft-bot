@@ -2,3 +2,4 @@ aiogram==3.22.0
 Pillow
 python-dotenv
 imageio-ffmpeg
+aiohttp
